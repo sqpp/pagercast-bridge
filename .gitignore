@@ -1,0 +1,34 @@
+# Binaries
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Go build cache
+*.test
+*.out
+
+# Go workspace
+go.work
+go.work.sum
+
+# Runtime / sensitive data
+session.json
+messages.jsonl
+*.jsonl
+config.json
+
+# PagerCast server (sibling folder, excluded by path)
+../pagercast/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
