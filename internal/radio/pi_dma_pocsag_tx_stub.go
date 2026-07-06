@@ -17,6 +17,7 @@ type PiDMAPOCSAGTransmitter struct {
 	Deviation  float64
 	PLLHz      int64
 	SampleMult int // samples per POCSAG bit (default in Transmit if 0)
+	Repeat     int
 }
 
 func (PiDMAPOCSAGTransmitter) Transmit(context.Context, []byte, int) error {

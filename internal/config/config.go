@@ -27,6 +27,11 @@ type RadioConfig struct {
 	PiDMAPOCSAG   bool    `json:"pi_dma_pocsag"`
 	PiCarrierHz   int64   `json:"pi_carrier_hz"`
 	PiDeviationHz float64 `json:"pi_deviation_hz"` // 0 → driver default (~4.5 kHz)
+
+	PocsagFreq    float64 `json:"pocsag_freq"`
+	PocsagBaud    int    `json:"pocsag_baud"`
+	PocsagCapcode string `json:"pocsag_capcode"`
+	PocsagRepeat  int    `json:"pocsag_repeat"`
 }
 
 func DefaultPath() (string, error) {

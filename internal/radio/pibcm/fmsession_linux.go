@@ -15,10 +15,18 @@ import (
 
 const cbBytes = 32
 
+var xoscHz int64 = 19_200_000
+
+func init() {
+	if base, err := PeripheralBase(); err == nil && base == 0xFE000000 {
+		xoscHz = 54_000_000
+	}
+}
+
 // readPLLDPeriphHz returns the PLLD peripheral output frequency (Hz) from CM/PLL registers,
 // matching librpitx clkgpio::GetPllFrequency(clk_plld).
 func readPLLDPeriphHz(clk []uint32) int64 {
-	const xosc = 19_200_000
+	xosc := uint64(xoscHz)
 	if len(clk) <= IdxPLLD_PER {
 		return 750_000_000
 	}
@@ -102,6 +110,57 @@ func restorePWMClock(clk []uint32, savedCTL, savedDIV uint32) error {
 	return nil
 }
 
+// setupGP0Clock programs CM_GP0CTL from PLLD (fmdmasync pattern) so GPCLK0 runs at carrierHz initially.
+func setupGP0Clock(clk []uint32, carrierHz int64) error {
+	if len(clk) <= IdxGPCLK0Div {
+		return fmt.Errorf("pibcm: clk register view too small")
+	}
+	pllHz := readPLLDPeriphHz(clk)
+	mashBits := uint32(1 << 9) // MASH = 1
+	src := uint32(CMSrcPLLD & 0xF)
+
+	r := float64(pllHz) / float64(carrierHz)
+	div := uint32(r)
+	frac := uint32(4096 * (r - float64(div)))
+	if div < 2 {
+		div = 2
+	}
+	if div > 4095 {
+		div = 4095
+		frac = 0
+	}
+
+	clk[IdxGPCLK0Ctl] = CMPasswd | (0 << 4) // stop clock
+	waitCMNotBusy(clk, IdxGPCLK0Ctl)
+	time.Sleep(150 * time.Microsecond)
+
+	clk[IdxGPCLK0Div] = CMPasswd | ((div & 0xfff) << 12) | (frac & 0xfff)
+	time.Sleep(150 * time.Microsecond)
+
+	clk[IdxGPCLK0Ctl] = CMPasswd | mashBits | src | (1 << 4) // start clock
+	waitCMNotBusy(clk, IdxGPCLK0Ctl)
+	time.Sleep(150 * time.Microsecond)
+	return nil
+}
+
+// restoreGP0Clock best-effort restores CM_GP0CTL/DIV captured at session open.
+func restoreGP0Clock(clk []uint32, savedCTL, savedDIV uint32) error {
+	if clk == nil || len(clk) <= IdxGPCLK0Div {
+		return nil
+	}
+	kill := (savedCTL &^ uint32(1<<4)) | CMPasswd
+	clk[IdxGPCLK0Ctl] = kill
+	waitCMNotBusy(clk, IdxGPCLK0Ctl)
+	time.Sleep(150 * time.Microsecond)
+	clk[IdxGPCLK0Div] = (savedDIV & 0x00FFFFFF) | CMPasswd
+	waitCMNotBusy(clk, IdxGPCLK0Ctl)
+	time.Sleep(150 * time.Microsecond)
+	clk[IdxGPCLK0Ctl] = (savedCTL & 0x00FFFFFF) | CMPasswd
+	waitCMNotBusy(clk, IdxGPCLK0Ctl)
+	time.Sleep(150 * time.Microsecond)
+	return nil
+}
+
 // FMSession streams GPCLK divisor samples via DMA, paced by PWM DREQ (librpitx fmdmasync pattern).
 type FMSession struct {
 	mb     *Mailbox
@@ -128,6 +187,8 @@ type FMSession struct {
 	clkf    *os.File
 	savedPWMCTL, savedPWMDIV uint32
 	pwmClockTouched          bool
+	savedGP0CTL, savedGP0DIV uint32
+	gp0ClockTouched          bool
 
 	dmaCh   int
 	fifoLen int
@@ -137,7 +198,7 @@ type FMSession struct {
 // OpenFMSession allocates a linear CB chain for fifoLen frequency samples (each sample = GPCLK write + PWM wait).
 // paceHz is the DMA sample rate in Hz (e.g. POCSAG baud × samples-per-bit); it configures the PWM reference clock
 // so the PWM FIFO drains and DMA DREQ pacing matches the intended symbol timing (librpitx pwmgpio::SetFrequency).
-func OpenFMSession(fifoLen, paceHz int) (*FMSession, error) {
+func OpenFMSession(fifoLen, paceHz int, carrierHz int64) (*FMSession, error) {
 	if fifoLen < 32 || fifoLen > MaxFMDMASamples {
 		return nil, fmt.Errorf("pibcm: fifoLen %d out of range [32,%d]", fifoLen, MaxFMDMASamples)
 	}
@@ -235,7 +296,26 @@ func OpenFMSession(fifoLen, paceHz int) (*FMSession, error) {
 
 	savedCTL := clkRegs[IdxCMPWMCTL]
 	savedDIV := clkRegs[IdxCMPWMDIV]
+	savedGP0CTL := clkRegs[IdxGPCLK0Ctl]
+	savedGP0DIV := clkRegs[IdxGPCLK0Div]
+
 	if err := setupPWMClock(clkRegs, paceHz); err != nil {
+		_ = unix.Munmap(pwmRaw)
+		_ = pwmf.Close()
+		_ = unix.Munmap(clkRaw)
+		_ = clkf.Close()
+		_ = unix.Munmap(dmaRaw)
+		_ = dmaf.Close()
+		_ = unix.Munmap(blob)
+		_ = memf.Close()
+		_ = mb.MemUnlock(h)
+		_ = mb.MemFree(h)
+		_ = mb.Close()
+		return nil, err
+	}
+
+	if err := setupGP0Clock(clkRegs, carrierHz); err != nil {
+		_ = restorePWMClock(clkRegs, savedCTL, savedDIV)
 		_ = unix.Munmap(pwmRaw)
 		_ = pwmf.Close()
 		_ = unix.Munmap(clkRaw)
@@ -259,9 +339,10 @@ func OpenFMSession(fifoLen, paceHz int) (*FMSession, error) {
 
 	genRegs, genRaw, genf, err := MapPeripheralRange(base, OffGeneral, int(OffGenLen))
 	if err != nil {
+		_ = restoreGP0Clock(clkRegs, savedGP0CTL, savedGP0DIV)
+		_ = restorePWMClock(clkRegs, savedCTL, savedDIV)
 		_ = unix.Munmap(pwmRaw)
 		_ = pwmf.Close()
-		_ = restorePWMClock(clkRegs, savedCTL, savedDIV)
 		_ = unix.Munmap(clkRaw)
 		_ = clkf.Close()
 		_ = unix.Munmap(dmaRaw)
@@ -286,6 +367,7 @@ func OpenFMSession(fifoLen, paceHz int) (*FMSession, error) {
 		genRegs: genRegs, genRaw: genRaw, genf: genf, savedGPFSEL0: origGPFSEL0,
 		clkRegs: clkRegs, clkRaw: clkRaw, clkf: clkf,
 		savedPWMCTL: savedCTL, savedPWMDIV: savedDIV, pwmClockTouched: true,
+		savedGP0CTL: savedGP0CTL, savedGP0DIV: savedGP0DIV, gp0ClockTouched: true,
 		dmaCh: dmaCh, fifoLen: fifoLen, cbMem: cbMem,
 	}
 	if err := s.buildLinearChain(fifoLen, numCB, cbMem); err != nil {
@@ -339,7 +421,7 @@ func (s *FMSession) buildLinearChain(fifoLen, numCB, cbMem int) error {
 		} else {
 			nextB = s.gpuPhysForByteOff((i + 1) * 2 * cbBytes)
 		}
-		if err := putDMAControlBlock(blob, aOff, tiGp, srcUser, BusGPCLK0Div, 4, 0, nextA); err != nil {
+		if err := putDMAControlBlock(blob, aOff, tiGp, srcUser, BusPLLDFrac, 4, 0, nextA); err != nil {
 			return err
 		}
 		if err := putDMAControlBlock(blob, bOff, tiPWM, srcA, BusPWMFIFO, 4, 0, nextB); err != nil {
@@ -387,23 +469,53 @@ func (s *FMSession) dmaRunning() bool {
 	return s.dmaRegs[idx+DMARegCS]&DMACsActive != 0
 }
 
-// FillGPCLKWords writes GPCLK0 divisor words for given FSK symbols (±1 typical).
-func FillGPCLKWords(user []uint32, pllHz, carrierHz int64, deviation float64, symbols []float64) {
+// FillPLLDFracWords writes modulated PLLD fractional register words into the session's DMA buffer.
+func (s *FMSession) FillPLLDFracWords(carrierHz int64, deviation float64, symbols []float64) {
+	user := s.UserSlice()
+	if len(user) < len(symbols) {
+		return
+	}
+	xosc := uint64(xoscHz)
+	clk := s.clkRegs
+
+	// Read current PLLD settings:
+	ctrl := clk[IdxPLLD_CTRL]
+	per := uint64(clk[IdxPLLD_PER])
+	pdiv := uint64((ctrl >> 12) & 7)
+	if pdiv == 0 {
+		pdiv = 1
+	}
+	ndiv := uint64(ctrl & 0x3ff)
+	denom := uint64((2 * per) >> 1)
+	if denom == 0 {
+		denom = 1
+	}
+
+	// Calculate the fixed divisor we used for GPCLK0:
+	pllHz := readPLLDPeriphHz(clk)
+	r := float64(pllHz) / float64(carrierHz)
+	div := uint32(r)
+	frac := uint32(4096 * (r - float64(div)))
+	if div < 2 {
+		div = 2
+	}
+	if div > 4095 {
+		div = 4095
+		frac = 0
+	}
+	gpclkDivisor := float64(div) + float64(frac)/4096.0
+
+	// Fill the PLLD_FRAC register words:
 	for i, sym := range symbols {
-		f := float64(carrierHz) + sym*deviation
-		if f < 1e6 {
-			f = 1e6
+		f_out := float64(carrierHz) + sym*deviation
+		f_pll := f_out * gpclkDivisor
+
+		val := (f_pll * float64(denom * pdiv) / float64(xosc)) - float64(ndiv)
+		fracVal := uint32(1048576.0 * val)
+		if fracVal > 0xFFFFF {
+			fracVal = 0xFFFFF
 		}
-		r := float64(pllHz) / f
-		div := uint32(r)
-		frac := uint32(4096 * (r - float64(div)))
-		if div < 2 {
-			div = 2
-		}
-		if div > 4095 {
-			div = 4095
-		}
-		user[i] = 0x5A000000 | (div&0xfff)<<12 | (frac & 0xfff)
+		user[i] = CMPasswd | (fracVal & 0xFFFFF)
 	}
 }
 
@@ -447,6 +559,10 @@ func (s *FMSession) Close() error {
 		s.genRegs[0] = s.savedGPFSEL0
 	}
 	var errs []error
+	if s.gp0ClockTouched && s.clkRegs != nil {
+		errs = append(errs, restoreGP0Clock(s.clkRegs, s.savedGP0CTL, s.savedGP0DIV))
+		s.gp0ClockTouched = false
+	}
 	if s.pwmClockTouched && s.clkRegs != nil {
 		errs = append(errs, restorePWMClock(s.clkRegs, s.savedPWMCTL, s.savedPWMDIV))
 		s.pwmClockTouched = false

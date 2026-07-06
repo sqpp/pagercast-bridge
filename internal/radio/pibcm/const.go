@@ -19,7 +19,20 @@ const (
 
 // Word indices within CLK block (same as librpitx gpio.h: /4).
 const (
+	IdxGPCLK0Ctl = 0x70 / 4
 	IdxGPCLK0Div = 0x74 / 4
+
+	IdxCORECLK_CNTL = 0x08 / 4
+	IdxCORECLK_DIV  = 0x0c / 4
+	IdxEMMCCLK_CNTL = 0x1c0 / 4
+	IdxEMMCCLK_DIV  = 0x1c4 / 4
+
+	IdxCM_PLLC     = 0x108 / 4
+	IdxPLLC_CTRL   = 0x1120 / 4
+	IdxPLLC_FRAC   = 0x1220 / 4
+	IdxPLLC_CORE0  = 0x1320 / 4
+	IdxPLLC_PER    = 0x1520 / 4
+
 	IdxPLLD_CTRL = 0x1140 / 4
 	IdxPLLD_FRAC = 0x1240 / 4
 	IdxPLLD_PER  = 0x1540 / 4
@@ -62,6 +75,7 @@ const (
 // Bus addresses for DMA destination (VideoCore bus view).
 const (
 	BusGPCLK0Div = PhysBus + OffCLK + IdxGPCLK0Div*4
+	BusPLLDFrac  = PhysBus + OffCLK + IdxPLLD_FRAC*4
 	BusPWMFIFO   = PhysBus + OffPWM + IdxPWMFIFO*4
 )
 

@@ -56,10 +56,10 @@ func FormatMessageRadioCLI(sum PocsagSummary, frameLen int, frameErr error, txSk
 		if fnName == "" {
 			fnName = "-"
 		}
-		add(fmt.Sprintf("POCSAG · transport=%s · RIC %d · %d baud · function %d (%s) · packet %d B · base64 len %d",
+		add(fmt.Sprintf("POCSAG · transport=%s · RIC %07d · %d baud · function %d (%s) · packet %d B · base64 len %d",
 			tr, sum.RIC, sum.Baud, sum.Function, fnName, sum.PacketBytes, sum.PacketBase64Len))
 	default:
-		parts := []string{fmt.Sprintf("RIC %d", sum.RIC)}
+		parts := []string{fmt.Sprintf("RIC %07d", sum.RIC)}
 		if sum.Baud > 0 {
 			parts = append(parts, fmt.Sprintf("%d baud", sum.Baud))
 		}
