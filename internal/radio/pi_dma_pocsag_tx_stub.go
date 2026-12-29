@@ -18,6 +18,7 @@ type PiDMAPOCSAGTransmitter struct {
 	PLLHz      int64
 	SampleMult int // samples per POCSAG bit (default in Transmit if 0)
 	Repeat     int
+	DMAChannel int // BCM DMA channel (0 → platform default)
 }
 
 func (PiDMAPOCSAGTransmitter) Transmit(context.Context, []byte, int) error {

@@ -18,6 +18,7 @@ type PiDMAPOCSAGTransmitter struct {
 	PLLHz      int64   // PLL reference used for divisor math (0 → default 1e9)
 	SampleMult int     // DMA samples per POCSAG bit (0 → auto from baud)
 	Repeat     int     // Number of times to repeat transmission (0 → default 4)
+	DMAChannel int     // BCM DMA channel (0 → platform default via pibcm.DefaultDMAChannel)
 }
 
 // Transmit emits the POCSAG frame as FSK on the carrier using a DMA-fed GPCLK0 divisor stream.
@@ -90,7 +91,7 @@ func (t PiDMAPOCSAGTransmitter) Transmit(ctx context.Context, payload []byte, po
 	}
 
 	paceHz := baud * spb
-	sess, err := pibcm.OpenFMSession(n, paceHz, t.CarrierHz)
+	sess, err := pibcm.OpenFMSession(n, paceHz, t.CarrierHz, t.DMAChannel)
 	if err != nil {
 		return fmt.Errorf("pi dma pocsag: %w", err)
 	}

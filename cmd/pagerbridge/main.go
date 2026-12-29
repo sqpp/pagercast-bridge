@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 
 	"pagerbridge/internal/app"
+	"pagerbridge/internal/radio/pibcm"
 	"pagerbridge/internal/ui"
 )
 
@@ -22,7 +25,12 @@ func main() {
 		os.Exit(0)
 	}
 
-	ctx := context.Background()
+	// Cancel on SIGINT/SIGTERM so in-flight Pi DMA TX stops and Close restores clocks/GPIO.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pibcm.AtExitCloseLive()
+	defer pibcm.ForceCloseLive()
+
 	if err := app.Run(ctx); err != nil {
 		log.Fatalf("pagerbridge failed: %v", err)
 	}

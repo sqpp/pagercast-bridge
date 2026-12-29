@@ -27,11 +27,14 @@ type RadioConfig struct {
 	PiDMAPOCSAG   bool    `json:"pi_dma_pocsag"`
 	PiCarrierHz   int64   `json:"pi_carrier_hz"`
 	PiDeviationHz float64 `json:"pi_deviation_hz"` // 0 → driver default (~4.5 kHz)
+	// PiDMAChannel selects the BCM DMA engine channel. 0 → platform default (7 on Pi 4, 14 on earlier).
+	// Prefer a channel outside the kernel dmaengine pool; see README.
+	PiDMAChannel int `json:"pi_dma_channel"`
 
 	PocsagFreq    float64 `json:"pocsag_freq"`
-	PocsagBaud    int    `json:"pocsag_baud"`
-	PocsagCapcode string `json:"pocsag_capcode"`
-	PocsagRepeat  int    `json:"pocsag_repeat"`
+	PocsagBaud    int     `json:"pocsag_baud"`
+	PocsagCapcode string  `json:"pocsag_capcode"`
+	PocsagRepeat  int     `json:"pocsag_repeat"`
 }
 
 func DefaultPath() (string, error) {
@@ -119,10 +122,32 @@ func (c Config) Validate() error {
 	if c.Creds.Email == "" || c.Creds.Password == "" {
 		return errors.New("credentials are required")
 	}
-	if c.Radio.PiDMAPOCSAG && c.Radio.PiCarrierHz <= 0 {
-		return errors.New("radio.pi_carrier_hz must be > 0 when radio.pi_dma_pocsag is true")
+	if c.Radio.PiDMAPOCSAG {
+		carrier := ResolvePiCarrierHz(c.Radio)
+		if carrier <= 0 {
+			return errors.New("radio.pi_carrier_hz or radio.pocsag_freq must be > 0 when radio.pi_dma_pocsag is true")
+		}
+		if c.Radio.PiDeviationHz < 0 {
+			return errors.New("radio.pi_deviation_hz must be >= 0")
+		}
+		if c.Radio.PiDMAChannel < 0 || c.Radio.PiDMAChannel > 14 {
+			return errors.New("radio.pi_dma_channel must be 0 (platform default) or in [1,14]")
+		}
 	}
 	return nil
+}
+
+// ResolvePiCarrierHz returns the effective Pi DMA carrier in Hz from pocsag_freq / pi_carrier_hz.
+// pocsag_freq values below 1e6 are treated as MHz (e.g. 462.825 → 462825000).
+func ResolvePiCarrierHz(r RadioConfig) int64 {
+	carrier := int64(r.PocsagFreq)
+	if r.PocsagFreq > 0 && r.PocsagFreq < 1_000_000 {
+		carrier = int64(r.PocsagFreq * 1_000_000)
+	}
+	if carrier <= 0 {
+		carrier = r.PiCarrierHz
+	}
+	return carrier
 }
 
 func (c Config) SortedEdges() []core.CarrierEdge {
