@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"pagerbridge/internal/config"
 	"pagerbridge/internal/core"
 	"pagerbridge/internal/radio"
+	"pagerbridge/internal/radio/pibcm"
 	"pagerbridge/internal/socket"
 	"pagerbridge/internal/ui"
 )
@@ -46,24 +48,40 @@ func Run(ctx context.Context) error {
 	)
 
 	bkp := backup.NewStore(cfg.BackupPath, 5*1024*1024)
-	piOn := cfg.Radio.PiDMAPOCSAG && (cfg.Radio.PiCarrierHz > 0 || cfg.Radio.PocsagFreq > 0)
+	carrier := config.ResolvePiCarrierHz(cfg.Radio)
+	piOn := cfg.Radio.PiDMAPOCSAG && carrier > 0
 	var piAir radio.Transmitter
+	if cfg.Radio.PiDMAPOCSAG && carrier <= 0 {
+		log.Printf("PagerBridge: warning – no pocsag_freq or pi_carrier_hz set; Pi DMA transmitter disabled")
+	}
 	if piOn {
-		carrier := int64(cfg.Radio.PocsagFreq)
-		if cfg.Radio.PocsagFreq > 0 && cfg.Radio.PocsagFreq < 1_000_000 {
-			carrier = int64(cfg.Radio.PocsagFreq * 1_000_000)
+		dev := cfg.Radio.PiDeviationHz
+		if dev <= 0 {
+			dev = 4500
 		}
-		if carrier <= 0 {
-			carrier = cfg.Radio.PiCarrierHz
+		probe, probeErr := pibcm.ProbeCarrier(carrier, dev, cfg.Radio.PiDMAChannel)
+		if probeErr != nil {
+			var freqErr *pibcm.FrequencyError
+			var dmaErr *pibcm.DMAChannelError
+			// FrequencyError is only for carrier<=0 / negative deviation; DMA channel bounds.
+			if errors.As(probeErr, &freqErr) || errors.As(probeErr, &dmaErr) {
+				return fmt.Errorf("Pi DMA config: %w", probeErr)
+			}
+			// Not on a Pi / no /dev/mem: still wire the transmitter; OpenFMSession programs clocks on TX.
+			log.Printf("PagerBridge: Pi DMA probe skipped (%v); will program clocks on first transmit", probeErr)
+			log.Printf("PagerBridge: Pi DMA configured carrier %d Hz deviation %.0f Hz dma_channel=%d (0=platform default)",
+				carrier, dev, cfg.Radio.PiDMAChannel)
+		} else {
+			log.Printf("PagerBridge: Pi DMA %s", pibcm.FormatProbe(probe))
+			if probe.Clamped {
+				log.Printf("PagerBridge: %s", pibcm.FormatClampWarning(probe))
+			}
 		}
-		// Ensure Pi DMA is only created when a carrier is set
-if carrier <= 0 {
-    log.Printf("PagerBridge: warning – no PocsagFreq or PiCarrierHz set; PiDMA transmitter will be nil")
-}
-piAir = radio.PiDMAPOCSAGTransmitter{
-			CarrierHz: carrier,
-			Deviation: cfg.Radio.PiDeviationHz,
-			Repeat:    cfg.Radio.PocsagRepeat,
+		piAir = radio.PiDMAPOCSAGTransmitter{
+			CarrierHz:  carrier,
+			Deviation:  cfg.Radio.PiDeviationHz,
+			Repeat:     cfg.Radio.PocsagRepeat,
+			DMAChannel: cfg.Radio.PiDMAChannel,
 		}
 	}
 	radioSvc := radio.NewService(
@@ -156,13 +174,6 @@ piAir = radio.PiDMAPOCSAGTransmitter{
 				if sum.HasPocsagBlock {
 					msg.CliPocsagBaud = baud
 					msg.CliPocsagTag = radio.PocsagTypeShort(sum)
-				}
-				carrier := int64(cfg.Radio.PocsagFreq)
-				if cfg.Radio.PocsagFreq > 0 && cfg.Radio.PocsagFreq < 1_000_000 {
-					carrier = int64(cfg.Radio.PocsagFreq * 1_000_000)
-				}
-				if carrier <= 0 {
-					carrier = cfg.Radio.PiCarrierHz
 				}
 				msg.CliExtra = radio.FormatMessageRadioCLI(sum, len(frame), frameErr, txSkipped, tx, cfg.Radio.GPIO4Pin, cfg.Radio.USBPort, cfg.Radio.USBBaud, radio.CLIDisplayOpts{
 					Verbose:         ui.Debug,

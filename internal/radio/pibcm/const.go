@@ -27,11 +27,11 @@ const (
 	IdxEMMCCLK_CNTL = 0x1c0 / 4
 	IdxEMMCCLK_DIV  = 0x1c4 / 4
 
-	IdxCM_PLLC     = 0x108 / 4
-	IdxPLLC_CTRL   = 0x1120 / 4
-	IdxPLLC_FRAC   = 0x1220 / 4
-	IdxPLLC_CORE0  = 0x1320 / 4
-	IdxPLLC_PER    = 0x1520 / 4
+	IdxCM_PLLC    = 0x108 / 4
+	IdxPLLC_CTRL  = 0x1120 / 4
+	IdxPLLC_FRAC  = 0x1220 / 4
+	IdxPLLC_CORE0 = 0x1320 / 4
+	IdxPLLC_PER   = 0x1520 / 4
 
 	IdxPLLD_CTRL = 0x1140 / 4
 	IdxPLLD_FRAC = 0x1240 / 4
@@ -55,10 +55,10 @@ const (
 
 // CM clock control password (top byte) and source ids (bits 0–3).
 const (
-	CMPasswd    = 0x5A000000
-	CMSrcXOSC   = 1
-	CMSrcPLLD   = 6
-	CMCTLBusy   = 1 << 7
+	CMPasswd  = 0x5A000000
+	CMSrcXOSC = 1
+	CMSrcPLLD = 6
+	CMCTLBusy = 1 << 7
 )
 
 // PWM control bits (librpitx gpio.h).
@@ -82,10 +82,10 @@ const (
 // DMA engine register indices (per channel stride 0x40).
 // DMARegGlobalEnable is one register for all channels (not per-channel stride).
 const (
-	DMARegCS             = 0x00 / 4
-	DMARegConBlkAD       = 0x04 / 4
-	DMARegDebug          = 0x20 / 4
-	DMARegGlobalEnable   = 0xff0 / 4
+	DMARegCS           = 0x00 / 4
+	DMARegConBlkAD     = 0x04 / 4
+	DMARegDebug        = 0x20 / 4
+	DMARegGlobalEnable = 0xff0 / 4
 )
 
 // DMA CS bits (librpitx gpio.h).
@@ -123,10 +123,10 @@ const (
 
 // Property tags (firmware wiki).
 const (
-	TagAllocMem = 0x0003000c
-	TagLockMem  = 0x0003000d
+	TagAllocMem  = 0x0003000c
+	TagLockMem   = 0x0003000d
 	TagUnlockMem = 0x0003000e
-	TagFreeMem  = 0x0003000f
+	TagFreeMem   = 0x0003000f
 )
 
 const (
