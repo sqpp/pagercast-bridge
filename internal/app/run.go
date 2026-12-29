@@ -63,15 +63,19 @@ func Run(ctx context.Context) error {
 		if probeErr != nil {
 			var freqErr *pibcm.FrequencyError
 			var dmaErr *pibcm.DMAChannelError
+			// FrequencyError is only for carrier<=0 / negative deviation; DMA channel bounds.
 			if errors.As(probeErr, &freqErr) || errors.As(probeErr, &dmaErr) {
 				return fmt.Errorf("Pi DMA config: %w", probeErr)
 			}
-			// Not on a Pi / no /dev/mem: still wire the transmitter; OpenFMSession validates on TX.
-			log.Printf("PagerBridge: Pi DMA probe skipped (%v); will validate on first transmit", probeErr)
+			// Not on a Pi / no /dev/mem: still wire the transmitter; OpenFMSession programs clocks on TX.
+			log.Printf("PagerBridge: Pi DMA probe skipped (%v); will program clocks on first transmit", probeErr)
 			log.Printf("PagerBridge: Pi DMA configured carrier %d Hz deviation %.0f Hz dma_channel=%d (0=platform default)",
 				carrier, dev, cfg.Radio.PiDMAChannel)
 		} else {
 			log.Printf("PagerBridge: Pi DMA %s", pibcm.FormatProbe(probe))
+			if probe.Clamped {
+				log.Printf("PagerBridge: %s", pibcm.FormatClampWarning(probe))
+			}
 		}
 		piAir = radio.PiDMAPOCSAGTransmitter{
 			CarrierHz:  carrier,

@@ -42,15 +42,11 @@ See [config.json.example](config.json.example) in the root directory for a templ
 - `pocsag_baud`: Override baud rate (e.g. `512`, `1200`, `2400`). If specified, overrides the default/message baud rate.
 - `pocsag_capcode`: Override capcode (pager address). If specified, the bridge will encode outgoing messages using this capcode instead of the message-specific RIC.
 
-### Pi DMA carrier limits
+### Pi DMA notes
 
-GPCLK0 is sourced from PLLD with an integer divisor of at least **2**, so the maximum carrier is about **PLLD/2** (typically ~375 MHz when PLLD PER is ~750 MHz). Frequencies above that (for example `462.825` MHz) are **rejected with a clear error** instead of silently clamping the divisor. At startup the app logs the effective carrier, GPCLK divider, live PLLD, and DMA channel.
+At startup the app logs the configured carrier, effective GPCLK divider, live PLLD, and DMA channel. If the historical GPCLK divisor clamp applies (div forced into `[2,4095]`), a **warning** is logged with the requested carrier, PLLD, and effective div — transmit behaviour is unchanged.
 
 SIGINT/SIGTERM cancel in-flight DMA and restore PLLD_FRAC, GPCLK0, PWM clocks, and GPIO4 mode.
 
-#### Suggested Pi config changes
-
-1. Set `pocsag_freq` / `pi_carrier_hz` to a legal value ≤ PLLD/2 for your board (VHF examples like `169.65` / `169650000` are in range).
-2. Optionally set `pi_dma_channel` explicitly (e.g. `14`) and free that channel from the kernel if needed, for example via `/boot/firmware/config.txt` / `dtoverlay` guidance for your Raspberry Pi OS version.
-3. Run as root (or with access to `/dev/mem` and `/dev/vcio`).
+Optionally set `pi_dma_channel` explicitly and free that channel from the kernel if needed (see Raspberry Pi OS `config.txt` / `dtoverlay` docs). Run as root (or with access to `/dev/mem` and `/dev/vcio`).
 

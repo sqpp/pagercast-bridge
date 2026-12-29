@@ -311,22 +311,6 @@ func OpenFMSession(fifoLen, paceHz int, carrierHz int64, dmaChannel int) (*FMSes
 	savedGP0DIV := clkRegs[IdxGPCLK0Div]
 	savedPLLDFrac := clkRegs[IdxPLLD_FRAC]
 
-	// Reject out-of-range carriers before touching clocks (no silent div clamp).
-	if _, err := ComputeGPCLKDivider(readPLLDPeriphHz(clkRegs), carrierHz); err != nil {
-		_ = unix.Munmap(pwmRaw)
-		_ = pwmf.Close()
-		_ = unix.Munmap(clkRaw)
-		_ = clkf.Close()
-		_ = unix.Munmap(dmaRaw)
-		_ = dmaf.Close()
-		_ = unix.Munmap(blob)
-		_ = memf.Close()
-		_ = mb.MemUnlock(h)
-		_ = mb.MemFree(h)
-		_ = mb.Close()
-		return nil, err
-	}
-
 	if err := setupPWMClock(clkRegs, paceHz); err != nil {
 		_ = unix.Munmap(pwmRaw)
 		_ = pwmf.Close()
@@ -533,7 +517,7 @@ func (s *FMSession) FillPLLDFracWords(carrierHz int64, deviation float64, symbol
 		denom = 1
 	}
 
-	// Fixed GPCLK0 divisor from Open (already validated); keep FSK math identical for in-range carriers.
+	// Fixed GPCLK0 divisor (legacy clamp to [2,4095]); FSK math unchanged vs pre-validation path.
 	pllHz := readPLLDPeriphHz(clk)
 	d, err := ComputeGPCLKDivider(pllHz, carrierHz)
 	if err != nil {

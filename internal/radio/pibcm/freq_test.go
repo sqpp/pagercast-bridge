@@ -8,6 +8,9 @@ func TestComputeGPCLKDividerValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if d.Clamped {
+		t.Fatal("expected unclamped divisor for 169.65 MHz")
+	}
 	if d.Div < MinGPCLKDiv || d.Div > MaxGPCLKDiv {
 		t.Fatalf("div=%d out of range", d.Div)
 	}
@@ -18,12 +21,35 @@ func TestComputeGPCLKDividerValid(t *testing.T) {
 	}
 }
 
-func TestComputeGPCLKDividerRejectsAboveHalfPLLD(t *testing.T) {
+func TestComputeGPCLKDividerClampsAboveHalfPLLD(t *testing.T) {
 	const pll = int64(750_000_000)
-	// Live-config-style UHF carrier that previously clamped to div=2.
-	_, err := ComputeGPCLKDivider(pll, 462_825_000)
-	if err == nil {
-		t.Fatal("expected error for carrier > PLLD/2")
+	const carrier = int64(462_825_000)
+	d, err := ComputeGPCLKDivider(pll, carrier)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !d.Clamped {
+		t.Fatal("expected Clamped for carrier > PLLD/2")
+	}
+	if d.Div != 2 {
+		t.Fatalf("div=%d want 2 (legacy clamp)", d.Div)
+	}
+	// Bit-identical to historical math: frac from unclamped ratio, div forced to 2.
+	r := float64(pll) / float64(carrier)
+	wantFrac := uint32(4096 * (r - float64(uint32(r))))
+	if d.Frac != wantFrac {
+		t.Fatalf("frac=%d want %d (legacy unclamped-ratio frac)", d.Frac, wantFrac)
+	}
+}
+
+func TestComputeGPCLKDividerClampsTooLow(t *testing.T) {
+	const pll = int64(750_000_000)
+	d, err := ComputeGPCLKDivider(pll, 100) // far below pll/4095
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !d.Clamped || d.Div != 4095 || d.Frac != 0 {
+		t.Fatalf("got div=%d frac=%d clamped=%v want div=4095 frac=0 clamped", d.Div, d.Frac, d.Clamped)
 	}
 }
 
@@ -39,29 +65,20 @@ func TestComputeGPCLKDividerRejectsNonPositive(t *testing.T) {
 	}
 }
 
-func TestComputeGPCLKDividerRejectsTooLow(t *testing.T) {
-	const pll = int64(750_000_000)
-	_, err := ComputeGPCLKDivider(pll, 100) // far below pll/4095
-	if err == nil {
-		t.Fatal("expected error for too-low carrier")
-	}
-}
-
 func TestValidateCarrierFSK(t *testing.T) {
 	const pll = int64(750_000_000)
 	if _, err := ValidateCarrierFSK(pll, 169_650_000, 4500); err != nil {
 		t.Fatalf("valid FSK: %v", err)
 	}
-	// Near PLLD/2: center must be valid; ±deviation is via PLLD_FRAC, not a new GPCLK div.
-	maxCarrier := pll / int64(MinGPCLKDiv)
-	if _, err := ValidateCarrierFSK(pll, maxCarrier, 4500); err != nil {
-		t.Fatalf("carrier at PLLD/2 with deviation: %v", err)
+	d, err := ValidateCarrierFSK(pll, 462_825_000, 4500)
+	if err != nil {
+		t.Fatalf("UHF carrier must not error: %v", err)
+	}
+	if !d.Clamped {
+		t.Fatal("expected clamp warning path for 462.825 MHz")
 	}
 	if _, err := ValidateCarrierFSK(pll, 169_650_000, -1); err == nil {
 		t.Fatal("expected error for negative deviation")
-	}
-	if _, err := ValidateCarrierFSK(pll, 5_000, 6_000); err == nil {
-		t.Fatal("expected error when deviation >= carrier")
 	}
 }
 
